@@ -51,7 +51,7 @@ class MMDDetector(BaseDetector):
 
         # Handle large reference sets
         if self.subsample is not None and len(data) > self.subsample:
-            rng = np.random.default_rng(42)
+            rng = np.random.default_rng(self.seed)
             idx = rng.choice(len(data), self.subsample, replace=False)
             data = data[idx]
 
@@ -72,8 +72,12 @@ class MMDDetector(BaseDetector):
         # Precompute reference kernel terms for efficiency
         K_xx = compute_rbf_kernel(data, data, bandwidth=self._bandwidth_)
         n = len(data)
-        # Sum of K_xx excluding diagonal
-        self._reference_kernel_xx = (np.sum(K_xx) - n) / (n * (n - 1))
+        # Unbiased off-diagonal mean; a single reference point has no
+        # off-diagonal pairs, so fall back to the biased mean (1.0 for RBF).
+        if n > 1:
+            self._reference_kernel_xx = (np.sum(K_xx) - n) / (n * (n - 1))
+        else:
+            self._reference_kernel_xx = float(np.mean(K_xx))
         self._reference_gram = K_xx
 
         self._fitted = True
@@ -105,12 +109,19 @@ class MMDDetector(BaseDetector):
         K_yy = compute_rbf_kernel(batch, batch, bandwidth=self._bandwidth_)
         K_xy = compute_rbf_kernel(reference, batch, bandwidth=self._bandwidth_)
 
-        # MMD^2 = 1/(n^2) * sum(K_xx) - 2/(nm) * sum(K_xy) + 1/(m^2) * sum(K_yy)
-        mmd2 = (
-            (np.sum(K_xx) - n) / (n * (n - 1))
-            - 2 * np.sum(K_xy) / (n * m)
-            + (np.sum(K_yy) - m) / (m * (m - 1))
-        )
+        # Unbiased MMD^2 uses off-diagonal kernel means. For degenerate
+        # one-sample inputs those denominators are zero; fall back to the
+        # biased (always well-defined) estimator instead of returning NaN.
+        if n > 1 and m > 1:
+            mmd2 = (
+                (np.sum(K_xx) - n) / (n * (n - 1))
+                - 2 * np.sum(K_xy) / (n * m)
+                + (np.sum(K_yy) - m) / (m * (m - 1))
+            )
+        else:
+            mmd2 = float(
+                np.mean(K_xx) - 2.0 * np.mean(K_xy) + np.mean(K_yy)
+            )
 
         return float(max(0.0, mmd2))
 

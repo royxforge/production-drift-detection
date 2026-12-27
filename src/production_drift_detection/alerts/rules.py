@@ -46,11 +46,19 @@ class ThresholdRule(BaseRule):
         Multiplier to determine warning threshold, by default 1.0.
     critical_multiplier : float, optional
         Multiplier to determine critical threshold, by default 2.0.
+    watch_multiplier : float, optional
+        Multiplier to determine the lower watch threshold, by default 0.5.
     """
 
-    def __init__(self, warning_multiplier: float = 1.0, critical_multiplier: float = 2.0):
+    def __init__(
+        self,
+        warning_multiplier: float = 1.0,
+        critical_multiplier: float = 2.0,
+        watch_multiplier: float = 0.5,
+    ):
         self.warning_multiplier = warning_multiplier
         self.critical_multiplier = critical_multiplier
+        self.watch_multiplier = watch_multiplier
 
     def evaluate(
         self, detector_name: str, score: float, threshold: float, **kwargs
@@ -64,6 +72,7 @@ class ThresholdRule(BaseRule):
         """
         warning_threshold = threshold * self.warning_multiplier
         critical_threshold = threshold * self.critical_multiplier
+        watch_threshold = threshold * self.watch_multiplier
 
         if score > critical_threshold:
             return Alert(
@@ -78,14 +87,49 @@ class ThresholdRule(BaseRule):
                 metadata={"base_threshold": threshold},
             )
         elif score > warning_threshold:
-            severity = Severity.WARNING if score > threshold else Severity.WATCH
+            if score > threshold:
+                return Alert(
+                    detector=detector_name,
+                    score=score,
+                    threshold=threshold,
+                    severity=Severity.WARNING,
+                    explanation=(
+                        f"Warning drift: score {score:.4f} exceeds threshold {threshold:.4f}"
+                    ),
+                    metadata={"base_threshold": threshold, "warning_threshold": warning_threshold},
+                )
             return Alert(
                 detector=detector_name,
                 score=score,
                 threshold=warning_threshold,
-                severity=severity,
-                explanation=f"Score {score:.4f} exceeds threshold {warning_threshold:.4f}",
-                metadata={"base_threshold": threshold},
+                severity=Severity.WATCH,
+                explanation=(
+                    f"Watch: score {score:.4f} exceeds watch threshold {warning_threshold:.4f}"
+                ),
+                metadata={"base_threshold": threshold, "warning_threshold": warning_threshold},
+            )
+        elif score > threshold:
+            return Alert(
+                detector=detector_name,
+                score=score,
+                threshold=threshold,
+                severity=Severity.WATCH,
+                explanation=(
+                    f"Watch: score {score:.4f} exceeds threshold {threshold:.4f} "
+                    f"but is below warning threshold {warning_threshold:.4f}"
+                ),
+                metadata={"base_threshold": threshold, "warning_threshold": warning_threshold},
+            )
+        elif score > watch_threshold:
+            return Alert(
+                detector=detector_name,
+                score=score,
+                threshold=watch_threshold,
+                severity=Severity.WATCH,
+                explanation=(
+                    f"Watch: score {score:.4f} exceeds watch threshold {watch_threshold:.4f}"
+                ),
+                metadata={"base_threshold": threshold, "warning_threshold": warning_threshold},
             )
         return None
 
@@ -231,6 +275,8 @@ class AlertEngine:
         list of Alert
             Filtered alerts.
         """
+        if limit is not None and limit <= 0:
+            return []
         filtered = self._alerts
         if severity:
             filtered = [a for a in filtered if a.severity == severity]

@@ -102,6 +102,11 @@ python benchmarks.py
 
 Ensure no regressions in detection latency or accuracy.
 
+### Regression coverage
+
+Keep regression coverage for degenerate distributions, non-finite values, empty/singleton windows, reset behavior, and seeded multi-trial comparisons when changing detector or metric logic.
+
+
 ## Pull Request Process
 
 1. Create a new branch from `main`:

@@ -84,22 +84,37 @@ def compute_psi_bins(
     Tuple[np.ndarray, np.ndarray, np.ndarray]
         (bin_edges, reference_proportions, actual_proportions).
     """
-    combined = np.concatenate([reference, actual])
+    reference = np.asarray(reference, dtype=float).ravel()
+    actual = np.asarray(actual, dtype=float).ravel()
+    if reference.size == 0:
+        raise ValueError("reference must not be empty")
+    if actual.size == 0:
+        raise ValueError("actual must not be empty")
     if bin_strategy == "quantile":
-        bin_edges = np.percentile(combined, np.linspace(0, 100, n_bins + 1))
+        bin_edges = np.percentile(reference, np.linspace(0, 100, n_bins + 1))
     else:
-        bin_edges = np.linspace(np.min(combined), np.max(combined), n_bins + 1)
+        bin_edges = np.linspace(np.min(reference), np.max(reference), n_bins + 1)
 
-    # Ensure unique bin edges
+    # Ensure unique bin edges; for constant reference data create a small
+    # non-degenerate binning around the reference value.
     bin_edges = np.unique(bin_edges)
     if len(bin_edges) < 2:
-        bin_edges = np.array([np.min(combined) - 0.5, np.max(combined) + 0.5])
+        value = float(reference[0])
+        if np.min(reference) == np.max(reference):
+            bin_edges = np.array([value - 1.0, value, value + 1e-6, value + 1.0])
+        else:
+            bin_edges = np.array([np.min(reference) - 0.5, np.max(reference) + 0.5])
 
-    ref_counts, _ = np.histogram(reference, bins=bin_edges)
-    actual_counts, _ = np.histogram(actual, bins=bin_edges)
+    # Keep out-of-range actual values instead of dropping them: clip into the
+    # reference range so boundary bins capture under/overflow mass.
+    ref_values = np.clip(reference, bin_edges[0], bin_edges[-1])
+    actual_values = np.clip(actual, bin_edges[0], bin_edges[-1])
 
-    ref_props = ref_counts / max(len(reference), 1)
-    actual_props = actual_counts / max(len(actual), 1)
+    ref_counts, _ = np.histogram(ref_values, bins=bin_edges)
+    actual_counts, _ = np.histogram(actual_values, bins=bin_edges)
+
+    ref_props = smooth_distribution(ref_counts.astype(float))
+    actual_props = smooth_distribution(actual_counts.astype(float))
 
     return bin_edges, ref_props, actual_props
 
@@ -177,6 +192,13 @@ def compute_rolling_statistics(
     dict
         Dictionary with rolling mean, std, min, max.
     """
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 1:
+        raise ValueError(f"values must be 1-dimensional, got {values.ndim} dimensions")
+    if values.size == 0:
+        raise ValueError("values must not be empty")
+    if window < 1:
+        raise ValueError(f"window must be a positive integer, got {window}")
     if len(values) < window:
         window = len(values)
 

@@ -55,6 +55,10 @@ class ADWINDetector(BaseDetector):
         self._total: float = 0.0
         self._detected_change_points: List[int] = []
         self._n_detections: int = 0
+        # Global index of the first element in the current window and total
+        # number of observations seen, used to report absolute change points.
+        self._window_start: int = 0
+        self._n_processed: int = 0
 
     @property
     def window_size(self) -> int:
@@ -82,6 +86,7 @@ class ADWINDetector(BaseDetector):
         # Initialize window with reference data
         self._window = data.tolist()
         self._total = float(np.sum(data))
+        self._n_processed = len(self._window)
 
         # Trim window if too large
         if len(self._window) > self.max_window_size:
@@ -89,6 +94,9 @@ class ADWINDetector(BaseDetector):
             removed = self._window[:excess]
             self._window = self._window[excess:]
             self._total -= sum(removed)
+        self._window_start = self._n_processed - len(self._window)
+        self._detected_change_points = []
+        self._n_detections = 0
 
         self._reference_data = data
         self._fitted = True
@@ -148,6 +156,7 @@ class ADWINDetector(BaseDetector):
         """Add a single element and check for drift."""
         self._window.append(value)
         self._total += value
+        self._n_processed += 1
 
         # Check for drift by comparing sub-windows
         if len(self._window) >= self.min_window_size * 2:
@@ -157,6 +166,7 @@ class ADWINDetector(BaseDetector):
         if len(self._window) > self.max_window_size:
             removed = self._window.pop(0)
             self._total -= removed
+            self._window_start += 1
 
     def _detect_change(self) -> bool:
         """Check for a change point over dyadic candidate splits.
@@ -308,3 +318,5 @@ class ADWINDetector(BaseDetector):
         self._total = 0.0
         self._detected_change_points = []
         self._n_detections = 0
+        self._window_start = 0
+        self._n_processed = 0

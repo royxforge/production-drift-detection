@@ -347,19 +347,27 @@ class Visualizer:
         # Bottom-right: Early warnings
         warnings = viz_data.get("early_warnings", [])
         if warnings:
-            # Find the batch index by matching timestamps (more robust than confidence values)
             warning_batches = []
             warning_scores = []
+            n_obs = len(viz_data["confidence_history"])
             for w in warnings:
-                # Find the closest matching confidence value position
-                conf_val = w.get("confidence", 0)
-                if viz_data["confidence_history"]:
-                    # Use the last occurrence or position-based index
-                    idx = len(viz_data["confidence_history"]) - 1
-                    for j, c in enumerate(viz_data["confidence_history"]):
-                        if abs(c - conf_val) < 0.01:
-                            idx = j
-                    warning_batches.append(idx + 1)
+                # Prefer the explicit observation index recorded when the
+                # warning fired; matching by confidence value collides when
+                # confidence repeats or is close.
+                idx = w.get("observation_index")
+                if idx is None or not isinstance(idx, (int, np.integer)):
+                    conf_val = w.get("confidence", 0)
+                    idx = n_obs - 1 if n_obs else 0
+                    if n_obs:
+                        matches = [
+                            j
+                            for j, c in enumerate(viz_data["confidence_history"])
+                            if abs(c - conf_val) < 0.01
+                        ]
+                        if matches:
+                            idx = matches[-1]
+                if 0 <= int(idx) < max(n_obs, 1):
+                    warning_batches.append(int(idx) + 1)
                     warning_scores.append(w.get("confidence_drop_pct", 0))
 
             fig.add_trace(
@@ -442,9 +450,10 @@ class Visualizer:
             annotation_text=f"Threshold ({threshold})",
         )
 
-        # Drift start line
+        # Drift start line. ``batches`` are 1-based, so 0-based
+        # ``drift_start_idx`` maps to batch ``drift_start_idx + 1``.
         fig.add_vline(
-            x=drift_start_idx,
+            x=drift_start_idx + 1,
             line_dash="dot",
             line_color="#F39C12",
             annotation_text="Drift Introduced",
@@ -483,8 +492,11 @@ class Visualizer:
 
         detectors = monitor_summary["detectors"]
         names = list(detectors.keys())
+        if not names:
+            return go.Figure()
         statuses = [det.get("current_status", "unknown") for det in detectors.values()]
         mean_scores = [det.get("mean_score", 0) or 0 for det in detectors.values()]
+        thresholds = [det.get("threshold", 1.0) or 1.0 for det in detectors.values()]
 
         # Map status to color
         color_map = {
@@ -497,11 +509,16 @@ class Visualizer:
 
         fig = go.Figure()
 
-        # Status indicators
-        for i, (name, status, score, color) in enumerate(zip(names, statuses, mean_scores, colors)):
+        # Status indicators. Gauge bands are derived from each detector's own
+        # threshold so the bands match BaseDetector._classify_severity
+        # (healthy < 0.5t, watch < t, warning < 2t, critical >= 2t).
+        for i, (name, status, score, threshold, color) in enumerate(
+            zip(names, statuses, mean_scores, thresholds, colors)
+        ):
+            axis_max = max(score * 1.2, threshold * 2.5, 1e-9)
             fig.add_trace(
                 go.Indicator(
-                    mode="gauge+number+delta",
+                    mode="gauge+number",
                     value=score,
                     number=dict(suffix="", font=dict(color=color)),
                     title=dict(
@@ -511,13 +528,13 @@ class Visualizer:
                         )
                     ),
                     gauge=dict(
-                        axis=dict(range=[0, max(score * 3, 1)]),
+                        axis=dict(range=[0, axis_max]),
                         bar=dict(color=color),
                         steps=[
-                            dict(range=[0, 0.5], color="rgba(46, 204, 113, 0.2)"),
-                            dict(range=[0.5, 1.0], color="rgba(241, 196, 15, 0.2)"),
-                            dict(range=[1.0, 2.0], color="rgba(230, 126, 34, 0.2)"),
-                            dict(range=[2.0, 10], color="rgba(231, 76, 60, 0.2)"),
+                            dict(range=[0, 0.5 * threshold], color="rgba(46, 204, 113, 0.2)"),
+                            dict(range=[0.5 * threshold, threshold], color="rgba(241, 196, 15, 0.2)"),
+                            dict(range=[threshold, min(2.0 * threshold, axis_max)], color="rgba(230, 126, 34, 0.2)"),
+                            dict(range=[min(2.0 * threshold, axis_max), axis_max], color="rgba(231, 76, 60, 0.2)"),
                         ],
                     ),
                     domain=dict(row=0, column=i),

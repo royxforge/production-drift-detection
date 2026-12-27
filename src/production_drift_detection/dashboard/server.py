@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -88,11 +88,10 @@ def _initialize() -> None:
     drift_magnitude = 0.0
     for batch_idx in range(_n_batches):
         if batch_idx < drift_start_batch:
-            batch = np.zeros((batch_size, n_features))
-            for col in range(n_features):
-                mean = rng.uniform(-1, 1)
-                std = rng.uniform(0.5, 1.0)
-                batch[:, col] = rng.normal(mean, std, batch_size)
+            # Draw clean batches from the same stable distribution used to fit
+            # the detectors; generating fresh random means/stds here made the
+            # "clean" period look like drift on its own.
+            batch = _generator.sample_reference(batch_size)
         else:
             drift_magnitude += 0.15
             batch = _generator.covariate_shift(
@@ -158,8 +157,9 @@ def get_overview() -> Dict[str, Any]:
 @app.get("/api/drift-scores")
 def get_drift_scores() -> Dict[str, Any]:
     history = _stream_monitor.get_history()
+    max_len = max((len(v) for v in history.values()), default=0)
     return {
-        "batches": list(range(1, max(len(v) for v in history.values()) + 1)),
+        "batches": list(range(1, max_len + 1)),
         "detectors": history,
     }
 
@@ -168,7 +168,7 @@ def get_drift_scores() -> Dict[str, Any]:
 def get_detector_details(detector_name: str) -> Dict[str, Any]:
     det = _stream_monitor.detectors.get(detector_name)
     if det is None:
-        return {"error": f"Unknown detector: {detector_name}"}
+        raise HTTPException(status_code=404, detail=f"Unknown detector: {detector_name}")
     summary = det.summary()
     history = _stream_monitor.get_history().get(detector_name, [])
     return {

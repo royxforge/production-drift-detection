@@ -206,6 +206,8 @@ class StreamMonitor:
         list of Alert
             Alert objects.
         """
+        if limit is not None and limit <= 0:
+            return []
         alerts = self._alerts
         if severity:
             alerts = [a for a in alerts if a.severity == severity]
@@ -219,6 +221,12 @@ class StreamMonitor:
         dict
             Summary with detector summaries and alert statistics.
         """
+        latest_scores = {
+            name: self._history[name][-1]
+            for name in self.detectors
+            if self._history.get(name)
+        }
+        current_status = self._get_overall_status(latest_scores) if latest_scores else "healthy"
         return {
             "name": self.name,
             "batch_count": self._batch_count,
@@ -229,7 +237,7 @@ class StreamMonitor:
                 level: len([a for a in self._alerts if a.severity.value == level])
                 for level in ["healthy", "watch", "warning", "critical"]
             },
-            "current_status": "healthy",
+            "current_status": current_status,
         }
 
     def export_results(

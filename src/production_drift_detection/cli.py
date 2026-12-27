@@ -64,6 +64,10 @@ def _load_column(path: Path, column: str) -> np.ndarray:
 def _build_detector(name: str, threshold: float) -> BaseDetector:
     if name not in DETECTORS:
         raise ValueError(f"unknown detector {name!r}; choose from {', '.join(DETECTORS)}")
+    if name == "kl":
+        # CSV columns loaded by the CLI are numeric/continuous; the detector's
+        # own default is categorical for backwards compatibility.
+        return KLDivergenceDetector(threshold=threshold, is_categorical=False)
     return DETECTORS[name](threshold=threshold)
 
 

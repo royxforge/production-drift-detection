@@ -25,27 +25,36 @@ class DetectionMetrics:
         scores: np.ndarray,
         threshold: float,
         drift_start_idx: int,
+        batch_size: int = 1,
     ) -> Dict[str, Any]:
         """Compute how quickly drift is detected after it begins.
 
         Parameters
         ----------
         scores : np.ndarray
-            Drift scores over time.
+            Drift scores over time (one score per batch).
         threshold : float
             Detection threshold.
         drift_start_idx : int
-            Index where drift was introduced.
+            Zero-based batch index where drift was introduced.
+        batch_size : int, optional
+            Number of samples per batch, used to convert latency in batches
+            to latency in samples, by default 1.
 
         Returns
         -------
         dict
             Latency metrics.
         """
-        if drift_start_idx >= len(scores):
+        scores_arr = np.asarray(scores, dtype=float).ravel()
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be a positive integer, got {batch_size}")
+        if drift_start_idx < 0:
+            return {"error": "drift_start_idx must be non-negative"}
+        if drift_start_idx >= len(scores_arr):
             return {"error": "drift_start_idx exceeds score length"}
 
-        post_drift = scores[drift_start_idx:]
+        post_drift = scores_arr[drift_start_idx:]
         detection_indices = np.where(post_drift > threshold)[0]
 
         if len(detection_indices) == 0:
@@ -56,11 +65,11 @@ class DetectionMetrics:
                 "drift_start_idx": drift_start_idx,
             }
 
-        first_detection = detection_indices[0]
+        first_detection = int(detection_indices[0])
         return {
             "drift_detected": True,
-            "detection_latency_batches": int(first_detection),
-            "detection_latency_samples": int(first_detection),
+            "detection_latency_batches": first_detection,
+            "detection_latency_samples": first_detection * int(batch_size),
             "drift_start_idx": drift_start_idx,
             "num_detections": int(len(detection_indices)),
             "detection_rate": float(len(detection_indices) / len(post_drift)),
@@ -180,28 +189,45 @@ class DetectionMetrics:
         """
         if magnitudes is None:
             magnitudes = [0.0, 0.5, 1.0, 2.0, 3.0]
+        magnitudes = [float(m) for m in magnitudes]
+        if not magnitudes:
+            raise ValueError("magnitudes must not be empty")
+        if n_trials < 1:
+            raise ValueError(f"n_trials must be a positive integer, got {n_trials}")
+        if n_samples < 1:
+            raise ValueError(f"n_samples must be a positive integer, got {n_samples}")
 
-        results: Dict[str, Any] = {"magnitudes": magnitudes, "mean_scores": [], "std_scores": []}
+        results: Dict[str, Any] = {
+            "magnitudes": list(magnitudes),
+            "mean_scores": [],
+            "std_scores": [],
+        }
 
         for mag in magnitudes:
             scores = []
-            for trial in range(n_trials):
+            for _ in range(n_trials):
                 if mag == 0:
-                    batch = drift_generator.generate_reference()[:n_samples]
+                    if hasattr(drift_generator, "sample_reference"):
+                        batch = drift_generator.sample_reference(n_samples)
+                    else:
+                        batch = drift_generator.generate_reference()[:n_samples]
                 else:
                     batch = drift_generator.covariate_shift(
                         n_samples=n_samples, shift_magnitude=mag
                     )
                 score = detector.score(batch)
-                scores.append(score)
+                scores.append(float(score))
 
             results["mean_scores"].append(float(np.mean(scores)))
             results["std_scores"].append(float(np.std(scores)))
 
-        if len(magnitudes) > 1 and results["mean_scores"][-1] > results["mean_scores"][0]:
-            sensitivity = (results["mean_scores"][-1] - results["mean_scores"][0]) / max(
-                magnitudes[-1] - magnitudes[0], 1e-10
-            )
+        # Fit the slope across every magnitude instead of using only the first
+        # and last points (robust to non-uniform magnitude spacing).
+        mags_arr = np.asarray(magnitudes, dtype=float)
+        means_arr = np.asarray(results["mean_scores"], dtype=float)
+        if len(mags_arr) > 1 and float(np.ptp(mags_arr)) > 1e-12:
+            slope = float(np.polyfit(mags_arr, means_arr, 1)[0])
+            sensitivity = max(0.0, slope)
         else:
             sensitivity = 0.0
 

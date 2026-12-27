@@ -74,8 +74,13 @@ class PSIDetector(BaseDetector):
                 bin_edges = np.percentile(feature_data, np.linspace(0, 100, self.n_bins + 1))
             bin_edges = np.unique(bin_edges)
             if len(bin_edges) < 2:
-                bin_edges = np.array([np.min(feature_data), np.max(feature_data) + 1e-6])
-            counts, _ = np.histogram(feature_data, bins=bin_edges)
+                value = float(np.min(feature_data))
+                if np.min(feature_data) == np.max(feature_data):
+                    bin_edges = np.array([value - 1.0, value, value + 1e-6, value + 1.0])
+                else:
+                    bin_edges = np.array([value - 0.5, float(np.max(feature_data)) + 0.5])
+            ref_values = np.clip(feature_data, bin_edges[0], bin_edges[-1])
+            counts, _ = np.histogram(ref_values, bins=bin_edges)
             props = smooth_distribution(counts.astype(float))
             self._reference_props[col] = (bin_edges, props)
 
@@ -113,7 +118,7 @@ class PSIDetector(BaseDetector):
         total_psi = 0.0
         for col in range(n_features):
             bin_edges, ref_props = self._reference_props[col]
-            batch_feature = batch[:, col]
+            batch_feature = np.clip(batch[:, col], bin_edges[0], bin_edges[-1])
             batch_counts, _ = np.histogram(batch_feature, bins=bin_edges)
             batch_props = smooth_distribution(batch_counts.astype(float))
 

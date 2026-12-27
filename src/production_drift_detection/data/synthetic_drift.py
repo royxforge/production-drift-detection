@@ -34,7 +34,38 @@ class DriftGenerator:
         self.n_reference = n_reference
         self.random_state = random_state
         self._rng = np.random.default_rng(random_state)
+        self._params: Optional[Tuple[np.ndarray, np.ndarray]] = None
         self._logger = get_logger("production_drift_detection.drift_generator")
+
+    def _distribution_params(self) -> Tuple[np.ndarray, np.ndarray]:
+        """Lazily create and cache the stable per-feature reference parameters."""
+        if self._params is None:
+            means = np.array(
+                [self._rng.uniform(-2, 2) for _ in range(self.n_features)], dtype=float
+            )
+            stds = np.array(
+                [self._rng.uniform(0.5, 1.5) for _ in range(self.n_features)], dtype=float
+            )
+            self._params = (means, stds)
+        return self._params
+
+    def sample_reference(self, n_samples: int) -> np.ndarray:
+        """Draw samples from the stable reference distribution.
+
+        Parameters
+        ----------
+        n_samples : int
+            Number of samples to draw.
+
+        Returns
+        -------
+        np.ndarray
+            Samples of shape (n_samples, n_features).
+        """
+        means, stds = self._distribution_params()
+        return np.column_stack(
+            [self._rng.normal(means[col], stds[col], n_samples) for col in range(self.n_features)]
+        )
 
     def generate_reference(self) -> np.ndarray:
         """Generate a clean reference (training) distribution.
@@ -44,12 +75,7 @@ class DriftGenerator:
         np.ndarray
             Reference data of shape (n_reference, n_features).
         """
-        reference = np.zeros((self.n_reference, self.n_features))
-        for col in range(self.n_features):
-            mean = self._rng.uniform(-2, 2)
-            std = self._rng.uniform(0.5, 1.5)
-            reference[:, col] = self._rng.normal(mean, std, self.n_reference)
-        return reference
+        return self.sample_reference(self.n_reference)
 
     def generate_mixed_reference(
         self,
@@ -99,11 +125,9 @@ class DriftGenerator:
         np.ndarray
             Shifted data.
         """
-        data = np.zeros((n_samples, self.n_features))
-        for col in range(self.n_features):
-            mean = self._rng.uniform(-2, 2) + shift_magnitude * self._rng.choice([-1, 1])
-            std = self._rng.uniform(0.5, 1.5)
-            data[:, col] = self._rng.normal(mean, std, n_samples)
+        drift_signs = np.where(np.arange(self.n_features) % 2 == 0, 1.0, -1.0)
+        data = self.sample_reference(n_samples)
+        data += float(shift_magnitude) * drift_signs
         return data
 
     def prior_shift(
@@ -125,13 +149,9 @@ class DriftGenerator:
         np.ndarray
             Data with shifted class balance.
         """
-        data = np.zeros((n_samples, self.n_features))
-        for col in range(self.n_features):
-            mean = self._rng.uniform(-1, 1)
-            std = self._rng.uniform(0.5, 1.0)
-            data[:, col] = self._rng.normal(mean, std, n_samples)
+        data = self.sample_reference(n_samples)
 
-        # Add a class-separating feature
+        # Add a class-separating feature on top of the reference distribution
         if class_probs is None:
             class_probs = np.array([0.8, 0.2])  # Imbalanced
         classes = self._rng.choice(len(class_probs), size=n_samples, p=class_probs)
@@ -166,16 +186,14 @@ class DriftGenerator:
         total = n_steps * n_per_step
         data = np.zeros((total, self.n_features))
         magnitudes = np.linspace(start_magnitude, end_magnitude, n_steps)
+        drift_signs = np.where(np.arange(self.n_features) % 2 == 0, 1.0, -1.0)
 
         for step_idx in range(n_steps):
             mag = magnitudes[step_idx]
             start_idx = step_idx * n_per_step
             end_idx = (step_idx + 1) * n_per_step
-
-            for col in range(self.n_features):
-                mean = self._rng.uniform(-2, 2) + mag * self._rng.choice([-1, 1])
-                std = self._rng.uniform(0.5, 1.5)
-                data[start_idx:end_idx, col] = self._rng.normal(mean, std, n_per_step)
+            batch = self.sample_reference(n_per_step)
+            data[start_idx:end_idx] = batch + mag * drift_signs
 
         return data
 
@@ -341,14 +359,10 @@ class DriftGenerator:
 
         for batch_idx in range(n_batches):
             if batch_idx < drift_start_batch:
-                # Clean data
-                batch = np.zeros((batch_size, self.n_features))
-                for col in range(self.n_features):
-                    mean = self._rng.uniform(-1, 1)
-                    std = self._rng.uniform(0.5, 1.0)
-                    batch[:, col] = self._rng.normal(mean, std, batch_size)
+                # Clean data drawn from the same stable reference distribution
+                batch = self.sample_reference(batch_size)
             else:
-                # Increasing drift
+                # Increasing drift applied to the reference distribution
                 drift_magnitude += 0.15
                 batch = self.covariate_shift(n_samples=batch_size, shift_magnitude=drift_magnitude)
             batches.append(batch)

@@ -96,7 +96,9 @@ class BenchmarkFramework:
 
         clean_batches = []
         for _ in range(n_clean_batches):
-            idx = self._rng.choice(n_reference, batch_size)
+            idx = self._rng.choice(
+                n_reference, batch_size, replace=batch_size > n_reference
+            )
             clean_batches.append(reference[idx].copy())
 
         drifted_batches = []
@@ -107,7 +109,9 @@ class BenchmarkFramework:
                     shift_magnitude=drift_magnitude * (i + 1) / n_drift_batches,
                 )
             else:
-                idx = self._rng.choice(n_reference, batch_size)
+                idx = self._rng.choice(
+                    n_reference, batch_size, replace=batch_size > n_reference
+                )
                 batch = generator.feature_perturbation_drift(
                     reference[idx], noise_std=drift_magnitude * 0.2
                 )
@@ -194,7 +198,7 @@ class BenchmarkFramework:
 
     def run_sensitivity_analysis(
         self,
-        magnitudes: List[float] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0],
+        magnitudes: Optional[List[float]] = None,
     ) -> pd.DataFrame:
         """Run sensitivity analysis across detectors and drift magnitudes.
 
@@ -210,11 +214,20 @@ class BenchmarkFramework:
         """
         from production_drift_detection.data.synthetic_drift import DriftGenerator
 
-        generator = DriftGenerator(n_features=5, random_state=self.random_state)
+        if magnitudes is None:
+            magnitudes = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0]
+        magnitudes = list(magnitudes)
 
         all_results = []
         for detector in self.detectors:
-            detector.fit(generator.generate_reference()[:500])
+            # Fresh generator with the same seed per detector so every
+            # detector is evaluated on identical reference/drift batches.
+            generator = DriftGenerator(n_features=5, random_state=self.random_state)
+            if hasattr(generator, "sample_reference"):
+                reference = generator.sample_reference(500)
+            else:
+                reference = generator.generate_reference()[:500]
+            detector.fit(reference)
             sensitivity = compute_sensitivity_to_drift(
                 detector=detector,
                 drift_generator=generator,
@@ -311,29 +324,58 @@ class BenchmarkFramework:
 def benchmark_detector(
     detector: BaseDetector,
     n_trials: int = 5,
+    random_state: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Quick benchmark of a single detector.
+    """Quick benchmark of a single detector, averaged over several trials.
 
     Parameters
     ----------
     detector : BaseDetector
         Detector to benchmark.
     n_trials : int, optional
-        Number of trials, by default 5.
+        Number of independent benchmark trials, by default 5.
+    random_state : int, optional
+        Base seed for reproducible trial data.
 
     Returns
     -------
     dict
-        Benchmark results.
+        Aggregated benchmark results.
     """
-    framework = BenchmarkFramework(detectors=[detector])
-    results = framework.run_benchmark()
-    return results.to_dict(orient="records")[0] if len(results) > 0 else {}
+    if n_trials < 1:
+        raise ValueError(f"n_trials must be a positive integer, got {n_trials}")
+
+    rows = []
+    for trial in range(n_trials):
+        seed = None if random_state is None else random_state + trial
+        framework = BenchmarkFramework(detectors=[detector], random_state=seed)
+        results = framework.run_benchmark()
+        if len(results) > 0:
+            rows.append(results.to_dict(orient="records")[0])
+    if not rows:
+        return {}
+
+    def _mean(key: str) -> Optional[float]:
+        values = [float(r[key]) for r in rows if r.get(key) is not None]
+        return float(np.mean(values)) if values else None
+
+    latency = _mean("detection_latency")
+    return {
+        "detector": rows[0].get("detector"),
+        "threshold": rows[0].get("threshold"),
+        "fpr": _mean("fpr") or 0.0,
+        "detection_latency": latency,
+        "drift_detected": bool(sum(bool(r.get("drift_detected")) for r in rows) * 2 >= len(rows)),
+        "stability": _mean("stability") or 0.0,
+        "detection_rate": _mean("detection_rate") or 0.0,
+        "n_trials": len(rows),
+    }
 
 
 def compare_detectors(
     detectors: List[BaseDetector],
-    drift_magnitudes: List[float] = [0.5, 1.0, 2.0],
+    drift_magnitudes: Optional[List[float]] = None,
+    random_state: Optional[int] = None,
 ) -> pd.DataFrame:
     """Compare multiple detectors across drift magnitudes.
 
@@ -343,17 +385,28 @@ def compare_detectors(
         Detectors to compare.
     drift_magnitudes : list of float, optional
         Drift magnitudes.
+    random_state : int, optional
+        Seed reused across magnitudes so comparisons use paired samples.
 
     Returns
     -------
     pd.DataFrame
         Comparison results.
     """
+    if drift_magnitudes is None:
+        drift_magnitudes = [0.5, 1.0, 2.0]
+
     all_results = []
     for mag in drift_magnitudes:
-        framework = BenchmarkFramework(detectors=detectors)
+        # Reset stateful detectors so a prior magnitude cannot leak state
+        # (e.g. ADWIN's adaptive window) into the next comparison.
+        for detector in detectors:
+            detector.reset()
+        framework = BenchmarkFramework(detectors=detectors, random_state=random_state)
         results = framework.run_benchmark(drift_magnitude=mag)
         results["drift_magnitude"] = mag
         all_results.append(results)
 
+    if not all_results:
+        return pd.DataFrame()
     return pd.concat(all_results, ignore_index=True)

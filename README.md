@@ -40,6 +40,7 @@
 - [Dashboard](#dashboard)
 - [Evaluation](#evaluation)
 - [Related Work](#related-work)
+- [Reliability and Security](#reliability-and-security)
 - [Citation](#citation)
 
 ---
@@ -480,6 +481,11 @@ Confidence is continuous - it responds to small perturbations. Accuracy is disco
 - [UniTSFM](https://github.com/royxforge/uniftsm) - Per-horizon uncertainty signals (CRPS, quantile spread) exposed by a unified forecasting API for population-level drift monitoring
 
 ---
+
+## Reliability and Security
+
+- Probability and array inputs are validated consistently; KL/PSI calculations handle clipping and degenerate bins, while rolling, confidence, and correlation monitors guard their window and alignment edge cases.
+- Detector benchmarking now uses reproducible trial seeds and averages repeated runs; latency and early-warning metrics use consistent observation indices.
 
 ## Citation
 

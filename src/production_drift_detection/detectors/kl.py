@@ -49,9 +49,13 @@ class KLDivergenceDetector(BaseDetector):
         data = validate_array(reference_data, name="reference_data")
 
         if self.is_categorical:
-            # For categorical data, compute PMF from unique values
+            # For categorical data, compute PMF from unique values. Reserve an
+            # extra bucket for categories not observed in the reference.
             values, counts = np.unique(data, return_counts=True)
-            self._reference_pmf = smooth_distribution(counts.astype(float), eps=self.smoothing)
+            counts_with_unseen = np.append(counts.astype(float), 0.0)
+            self._reference_pmf = smooth_distribution(
+                counts_with_unseen, eps=self.smoothing
+            )
             self._ref_categories = values
         else:
             # For continuous data, bin and compute histogram
@@ -59,9 +63,17 @@ class KLDivergenceDetector(BaseDetector):
                 data_flat = data.flatten()
             else:
                 data_flat = data
-            self._ref_hist_edges = np.percentile(data_flat, np.linspace(0, 100, self.n_bins + 1))
-            self._ref_hist_edges = np.unique(self._ref_hist_edges)
-            ref_counts, _ = np.histogram(data_flat, bins=self._ref_hist_edges)
+            edges = np.percentile(data_flat, np.linspace(0, 100, self.n_bins + 1))
+            edges = np.unique(edges)
+            if len(edges) < 2:
+                value = float(np.min(data_flat))
+                if np.min(data_flat) == np.max(data_flat):
+                    edges = np.array([value - 1.0, value, value + 1e-6, value + 1.0])
+                else:
+                    edges = np.array([value - 0.5, float(np.max(data_flat)) + 0.5])
+            self._ref_hist_edges = edges
+            ref_values = np.clip(data_flat, edges[0], edges[-1])
+            ref_counts, _ = np.histogram(ref_values, bins=edges)
             self._reference_pmf = smooth_distribution(ref_counts.astype(float), eps=self.smoothing)
             self._ref_categories = None
 
@@ -74,16 +86,24 @@ class KLDivergenceDetector(BaseDetector):
         """Compute KL divergence safely with numerical stability."""
         # Compute batch distribution
         if self.is_categorical:
-            # Match batch categories to reference categories
-            batch_counts = np.zeros(len(self._ref_categories), dtype=float)
+            # Match batch categories to reference categories and keep any
+            # unseen categories in the reserved overflow bucket.
+            batch_flat = np.asarray(batch).ravel()
+            batch_counts = np.zeros(len(self._ref_categories) + 1, dtype=float)
+            matched = 0.0
             for i, cat in enumerate(self._ref_categories):
-                batch_counts[i] = np.sum(batch == cat)
+                count = float(np.sum(batch_flat == cat))
+                batch_counts[i] = count
+                matched += count
+            batch_counts[-1] = float(len(batch_flat) - matched)
             batch_pmf = smooth_distribution(batch_counts, eps=self.smoothing)
         else:
             if batch.ndim > 1:
                 batch_flat = batch.flatten()
             else:
                 batch_flat = batch
+            # Clip out-of-range values into boundary bins rather than dropping them
+            batch_flat = np.clip(batch_flat, self._ref_hist_edges[0], self._ref_hist_edges[-1])
             batch_counts, _ = np.histogram(batch_flat, bins=self._ref_hist_edges)
             batch_pmf = smooth_distribution(batch_counts.astype(float), eps=self.smoothing)
 
@@ -102,11 +122,17 @@ class KLDivergenceDetector(BaseDetector):
 
     def summary(self):
         base = super().summary()
+        if self._reference_pmf is None:
+            n_categories = 0
+        elif self.is_categorical and self._ref_categories is not None:
+            n_categories = len(self._ref_categories)
+        else:
+            n_categories = len(self._reference_pmf)
         base.update(
             {
                 "smoothing": self.smoothing,
                 "is_categorical": self.is_categorical,
-                "n_categories": len(self._reference_pmf) if self._reference_pmf is not None else 0,
+                "n_categories": n_categories,
             }
         )
         return base

@@ -126,10 +126,16 @@ def validate_probabilities(
     np.ndarray
         Validated probability array.
     """
-    probs = validate_array(probs, name=name, ndim=2 if allow_multi_class else None, allow_nan=False)
+    if allow_multi_class:
+        probs = validate_array(probs, name=name, ndim=2, allow_nan=False)
+        row_sums = np.sum(probs, axis=1)
+    else:
+        probs = validate_array(probs, name=name, allow_nan=False)
+        if probs.ndim > 2:
+            raise ValueError(f"{name} must be 1- or 2-dimensional, got {probs.ndim} dimensions")
+        row_sums = np.sum(probs, axis=-1)
     if np.any(probs < 0) or np.any(probs > 1):
         raise ValueError(f"{name} must be in [0, 1]")
-    row_sums = np.sum(probs, axis=1)
     if not np.allclose(row_sums, 1.0, atol=1e-5):
         raise ValueError(f"{name} rows must sum to 1")
     return probs
