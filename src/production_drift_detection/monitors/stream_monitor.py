@@ -222,9 +222,7 @@ class StreamMonitor:
             Summary with detector summaries and alert statistics.
         """
         latest_scores = {
-            name: self._history[name][-1]
-            for name in self.detectors
-            if self._history.get(name)
+            name: self._history[name][-1] for name in self.detectors if self._history.get(name)
         }
         current_status = self._get_overall_status(latest_scores) if latest_scores else "healthy"
         return {

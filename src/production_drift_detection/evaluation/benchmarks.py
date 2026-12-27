@@ -96,9 +96,7 @@ class BenchmarkFramework:
 
         clean_batches = []
         for _ in range(n_clean_batches):
-            idx = self._rng.choice(
-                n_reference, batch_size, replace=batch_size > n_reference
-            )
+            idx = self._rng.choice(n_reference, batch_size, replace=batch_size > n_reference)
             clean_batches.append(reference[idx].copy())
 
         drifted_batches = []
@@ -109,9 +107,7 @@ class BenchmarkFramework:
                     shift_magnitude=drift_magnitude * (i + 1) / n_drift_batches,
                 )
             else:
-                idx = self._rng.choice(
-                    n_reference, batch_size, replace=batch_size > n_reference
-                )
+                idx = self._rng.choice(n_reference, batch_size, replace=batch_size > n_reference)
                 batch = generator.feature_perturbation_drift(
                     reference[idx], noise_std=drift_magnitude * 0.2
                 )

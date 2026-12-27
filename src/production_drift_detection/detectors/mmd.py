@@ -119,9 +119,7 @@ class MMDDetector(BaseDetector):
                 + (np.sum(K_yy) - m) / (m * (m - 1))
             )
         else:
-            mmd2 = float(
-                np.mean(K_xx) - 2.0 * np.mean(K_xy) + np.mean(K_yy)
-            )
+            mmd2 = float(np.mean(K_xx) - 2.0 * np.mean(K_xy) + np.mean(K_yy))
 
         return float(max(0.0, mmd2))
 

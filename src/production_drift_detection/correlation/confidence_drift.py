@@ -139,9 +139,7 @@ class ConfidenceDriftCorrelation:
 
         # Check if confidence dropped but drift is still low. Thresholds are
         # configurable per detector instead of a hardcoded positional list.
-        drift_values = [
-            float(v) for v in drift_scores.values() if v is not None and np.isfinite(v)
-        ]
+        drift_values = [float(v) for v in drift_scores.values() if v is not None and np.isfinite(v)]
         if not drift_values:
             return None
         mean_drift = float(np.mean(drift_values))

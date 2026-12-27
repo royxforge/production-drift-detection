@@ -532,9 +532,17 @@ class Visualizer:
                         bar=dict(color=color),
                         steps=[
                             dict(range=[0, 0.5 * threshold], color="rgba(46, 204, 113, 0.2)"),
-                            dict(range=[0.5 * threshold, threshold], color="rgba(241, 196, 15, 0.2)"),
-                            dict(range=[threshold, min(2.0 * threshold, axis_max)], color="rgba(230, 126, 34, 0.2)"),
-                            dict(range=[min(2.0 * threshold, axis_max), axis_max], color="rgba(231, 76, 60, 0.2)"),
+                            dict(
+                                range=[0.5 * threshold, threshold], color="rgba(241, 196, 15, 0.2)"
+                            ),
+                            dict(
+                                range=[threshold, min(2.0 * threshold, axis_max)],
+                                color="rgba(230, 126, 34, 0.2)",
+                            ),
+                            dict(
+                                range=[min(2.0 * threshold, axis_max), axis_max],
+                                color="rgba(231, 76, 60, 0.2)",
+                            ),
                         ],
                     ),
                     domain=dict(row=0, column=i),

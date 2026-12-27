@@ -53,9 +53,7 @@ class KLDivergenceDetector(BaseDetector):
             # extra bucket for categories not observed in the reference.
             values, counts = np.unique(data, return_counts=True)
             counts_with_unseen = np.append(counts.astype(float), 0.0)
-            self._reference_pmf = smooth_distribution(
-                counts_with_unseen, eps=self.smoothing
-            )
+            self._reference_pmf = smooth_distribution(counts_with_unseen, eps=self.smoothing)
             self._ref_categories = values
         else:
             # For continuous data, bin and compute histogram
